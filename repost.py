@@ -735,8 +735,8 @@ if __name__ == "__main__":
     os.makedirs('downloads', exist_ok=True)
     # 🕒 Публикуем только днём по МСК (08:00-22:00); ночью пропуск даже если cron опоздал
     _now_msk = datetime.now(timezone(timedelta(hours=3)))
-    if not (8 <= _now_msk.hour < 22):
-        print(f"🌙 {_now_msk:%H:%M} МСК — ночь, публикация пропущена (окно 08:00-22:00)")
+    if not (8 <= _now_msk.hour < 23):
+        print(f"🌙 {_now_msk:%H:%M} МСК — ночь, публикация пропущена (окно 08:00-23:00)")
         raise SystemExit(0)
     only_brand_fact = os.getenv('ONLY_BRAND_FACT') == '1'
 
