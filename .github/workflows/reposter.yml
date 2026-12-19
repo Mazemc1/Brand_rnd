@@ -67,6 +67,7 @@ jobs:
             facts_history.json
             last_published_brand.txt
             brands_extra.json
+            skipped_no_photo.txt
           key: reposter-state-${{ github.run_id }}
           restore-keys: |
             reposter-state-
@@ -101,4 +102,5 @@ jobs:
             facts_history.json
             last_published_brand.txt
             brands_extra.json
+            skipped_no_photo.txt
           if-no-files-found: ignore
