@@ -37,6 +37,14 @@ TG_USE_START_PARAM = os.getenv('TG_USE_START_PARAM', 'false').lower() == 'true'
 API_KEY = os.getenv('GIGACHAT_API_KEY')
 PRICE_INCREMENT = 1000
 
+# ==================== 🖼 ФИЛЬТР «ТОЛЬКО С ФОТО» ====================
+# Товарный пост без фотографии НЕ публикуется.
+# Факт-посты о брендах идут отдельно и от этого правила НЕ зависят.
+# Отключить фильтр при необходимости: секрет/переменная REQUIRE_PHOTO=false
+REQUIRE_PHOTO = os.getenv('REQUIRE_PHOTO', 'true').strip().lower() != 'false'
+MAX_MEDIA_BYTES = 10 * 1024 * 1024
+IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif')
+
 # ==================== МОДЕЛИ GIGACHAT ====================
 MODEL_HASHTAGS = 'GigaChat'
 MODEL_FACTS = 'GigaChat'
@@ -194,6 +202,7 @@ GIGACHAT_PROMPT_TEMPLATE = """
 LAST_PROCESSED_FILE = 'last_processed.json'
 FAILED_POSTS_FILE = 'failed_posts.txt'
 PUBLISHED_SOURCE_POSTS_FILE = 'published_source_posts.txt'
+SKIPPED_NO_PHOTO_FILE = 'skipped_no_photo.txt'
 
 _access_token = None
 _token_expires_at = 0
@@ -253,6 +262,53 @@ def is_post_failed(channel, msg_id):
 def mark_post_as_failed(channel, msg_id):
     with open(FAILED_POSTS_FILE, 'a') as f:
         f.write(f"{channel}:{msg_id}\n")
+
+def is_post_skipped_no_photo(channel, msg_id):
+    """Пост уже отбракован по отсутствию фото — повторно не проверяем."""
+    if os.path.exists(SKIPPED_NO_PHOTO_FILE):
+        with open(SKIPPED_NO_PHOTO_FILE, 'r') as f:
+            return f"{channel}:{msg_id}" in (line.strip() for line in f)
+    return False
+
+def mark_post_skipped_no_photo(channel, msg_id):
+    with open(SKIPPED_NO_PHOTO_FILE, 'a') as f:
+        f.write(f"{channel}:{msg_id}\n")
+
+def message_has_photo(msg):
+    """
+    True, только если в сообщении есть настоящая фотография.
+    Не считаются фото: видео, GIF/анимации, стикеры, документы-не-картинки,
+    превью ссылок (MessageMediaWebPage) и голый текст.
+    """
+    if getattr(msg, 'photo', None):
+        return True
+    doc = getattr(msg, 'document', None)
+    if doc is None:
+        return False
+    if getattr(msg, 'sticker', None) or getattr(msg, 'gif', None) or getattr(msg, 'video', None):
+        return False
+    mime = (getattr(doc, 'mime_type', '') or '').lower()
+    return mime.startswith('image/')
+
+def is_valid_image_file(path):
+    """Файл скачан, не пустой, в пределах лимита и реально является картинкой."""
+    if not path or not os.path.exists(path):
+        return False
+    size = os.path.getsize(path)
+    if size <= 0 or size > MAX_MEDIA_BYTES:
+        return False
+    if os.path.splitext(path)[1].lower() not in IMAGE_EXTS:
+        return False
+    try:
+        with open(path, 'rb') as f:
+            head = f.read(12)
+    except Exception:
+        return False
+    return (head.startswith(b'\xff\xd8\xff')                 # JPEG
+            or head.startswith(b'\x89PNG\r\n\x1a\n')       # PNG
+            or (head[:4] == b'RIFF' and head[8:12] == b'WEBP')  # WEBP
+            or head.startswith(b'GIF8')                        # GIF
+            or head.startswith(b'BM'))                         # BMP
 
 def save_last_published_brand(brand_name: str):
     with open(LAST_PUBLISHED_BRAND_FILE, 'w') as f:
@@ -743,6 +799,7 @@ if __name__ == "__main__":
     if only_brand_fact:
         print("🎯 Режим: ТОЛЬКО факт-пост.")
         posts_with_media = []
+        last_processed = {}
     else:
         last_processed = load_last_processed()
 
@@ -767,7 +824,7 @@ def _need_auth():
 client = TelegramClient(_session, int(API_ID), API_HASH)
 client.start(phone=_need_auth)
 with client:
-    for entity in SOURCE_CHANNEL_ENTITIES:
+    for entity in ([] if only_brand_fact else SOURCE_CHANNEL_ENTITIES):
         last_id = last_processed.get(entity, 0)
         if force_full_repost:
             print(f"🔄 Запрашиваю последние {MAX_MESSAGES_TO_CHECK} постов из {entity}")
@@ -777,25 +834,40 @@ with client:
             all_messages = [msg for msg in client.iter_messages(entity, limit=MAX_MESSAGES_TO_CHECK) if msg.id > last_id]
 
         for msg in all_messages:
-            if is_post_failed(entity, msg.id) or is_source_post_published(entity, msg.id):
+            if (is_post_failed(entity, msg.id)
+                or is_source_post_published(entity, msg.id)
+                or is_post_skipped_no_photo(entity, msg.id)):
                 continue
             original_text = (msg.raw_text or "").strip()
             if not original_text:
+                continue
+
+            # 🖼 Товарный пост обязан содержать фото. Факт-посты сюда не попадают.
+            if REQUIRE_PHOTO and not message_has_photo(msg):
+                print(f"⏭ Пропуск поста {msg.id} в {entity}: нет фото")
+                mark_post_skipped_no_photo(entity, msg.id)
                 continue
 
             media_path = None
             if msg.media:
                 try:
                     path = client.download_media(msg.media, file=f"downloads/{msg.id}_media")
-                    if path and os.path.exists(path) and os.path.getsize(path) <= 10 * 1024 * 1024:
+                    if path and os.path.exists(path) and os.path.getsize(path) <= MAX_MEDIA_BYTES:
                         media_path = path
                 except Exception as e:
                     print(f"⚠️ Ошибка скачивания медиа для {msg.id}: {e}")
+
+            # 🖼 Фото не скачалось / битое / не картинка — тоже не публикуем
+            if REQUIRE_PHOTO and not is_valid_image_file(media_path):
+                print(f"⏭ Пропуск поста {msg.id} в {entity}: фото не скачалось или невалидно")
+                mark_post_skipped_no_photo(entity, msg.id)
+                continue
 
             posts_with_media.append({'entity': entity, 'msg_id': msg.id, 'text': original_text, 'media_path': media_path})
             print(f"✅ Найден НОВЫЙ пост {msg.id} в {entity}")
 
 # Публикация товарных постов
+published_count = 0
 if posts_with_media:
     posts_with_media.sort(key=lambda x: x['msg_id'])
     for i, item in enumerate(posts_with_media):
@@ -870,6 +942,12 @@ if posts_with_media:
 
             media_paths = [media_path] if media_path else []
 
+            # 🖼 Последняя страховка: без фото товарный пост не отправляем
+            if REQUIRE_PHOTO and not media_paths:
+                print(f"⏭ Пропуск поста {msg_id} из {entity}: нет фото, публикация отменена")
+                mark_post_skipped_no_photo(entity, msg_id)
+                continue
+
             # === ПУБЛИКАЦИЯ С ПОВТОРНЫМИ ПОПЫТКАМИ ===
             max_retries = 3
             for attempt in range(max_retries):
@@ -911,12 +989,13 @@ if posts_with_media:
                 print(f"🔖 Сохранён бренд: {detected_brand}")
             mark_source_post_as_published(entity, msg_id)
             save_last_processed(entity, msg_id)
+            published_count += 1
 
         except Exception as e:
             print(f"❌ Ошибка публикации {msg_id}: {e}")
             mark_post_as_failed(entity, msg_id)
 
-    print(f"\n✅ Всего опубликовано постов: {len(posts_with_media)}")
+    print(f"\n✅ Всего опубликовано постов: {published_count}")
 else:
     print("❌ Нет новых постов для публикации.")
 
