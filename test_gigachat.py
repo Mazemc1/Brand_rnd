@@ -35,7 +35,7 @@ def get_token(api_key: str) -> str:
 def get_available_models(token: str) -> list:
     """Получает список доступных моделей"""
     response = requests.get(
-        "https://gigachat.devices.sberbank.ru/api/v1/models",
+        "https://api.giga.chat/api/v1/models",
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/json"
@@ -52,7 +52,7 @@ def get_available_models(token: str) -> list:
 def check_balance(token: str) -> dict:
     """Проверяет остаток токенов (если доступно)"""
     response = requests.get(
-        "https://gigachat.devices.sberbank.ru/api/v1/balance",
+        "https://api.giga.chat/api/v1/balance",
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/json"
@@ -70,7 +70,7 @@ def check_balance(token: str) -> dict:
 def chat_request(token: str, model: str, prompt: str) -> str:
     """Делает запрос к модели"""
     response = requests.post(
-        "https://gigachat.devices.sberbank.ru/api/v1/chat/completions",
+        "https://api.giga.chat/api/v1/chat/completions",
         headers={
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
