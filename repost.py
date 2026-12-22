@@ -406,7 +406,7 @@ def get_gigachat_token():
 
 def call_gigachat(prompt: str, model: str, max_tokens: int = 100, temperature: float = 0.3) -> str:
     token = get_gigachat_token()
-    url = "https://gigachat.devices.sberbank.ru/api/v1/chat/completions"
+    url = "https://api.giga.chat/api/v1/chat/completions"
     
     headers = {
         'Authorization': f'Bearer {token}',
