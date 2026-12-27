@@ -46,8 +46,11 @@ MAX_MEDIA_BYTES = 10 * 1024 * 1024
 IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.webp', '.bmp', '.gif')
 
 # ==================== МОДЕЛИ GIGACHAT ====================
-MODEL_HASHTAGS = 'GigaChat'
-MODEL_FACTS = 'GigaChat'
+# Имена моделей на api.giga.chat (legacy 'GigaChat' отдаёт 404 с 25.12.2026)
+MODEL_HASHTAGS = 'GigaChat-2'
+MODEL_FACTS = 'GigaChat-2'
+# Запасные модели: если основную переименуют/уберут, хештеги не отвалятся молча
+GIGACHAT_FALLBACK_MODELS = ('GigaChat-2', 'GigaChat-3-Lightning', 'GigaChat-2-Pro', 'GigaChat-3-Pro')
 
 # ==================== Сокращения для каналов ====================
 CHANNEL_SHORTCODES = {
@@ -404,7 +407,7 @@ def get_gigachat_token():
         print(f"❌ Ошибка получения токена GigaChat: {e}")
         raise
 
-def call_gigachat(prompt: str, model: str, max_tokens: int = 100, temperature: float = 0.3) -> str:
+def call_gigachat(prompt: str, model: str, max_tokens: int = 100, temperature: float = 0.3, _tried=None) -> str:
     token = get_gigachat_token()
     url = "https://api.giga.chat/v1/chat/completions"
     
@@ -431,9 +434,18 @@ def call_gigachat(prompt: str, model: str, max_tokens: int = 100, temperature: f
         elif response.status_code == 401:
             global _access_token
             _access_token = None
-            return call_gigachat(prompt, model, max_tokens, temperature)
+            return call_gigachat(prompt, model, max_tokens, temperature, _tried)
         elif response.status_code == 402:
             raise Exception("💰 Payment Required — закончились токены!")
+        elif response.status_code == 404:
+            # Модель недоступна под этим именем — пробуем запасные (без зацикливания)
+            tried = set(_tried or ()) | {model}
+            for fb in GIGACHAT_FALLBACK_MODELS:
+                if fb in tried:
+                    continue
+                print(f"⚠️ Модель '{model}' не найдена (404), пробую запасную '{fb}'")
+                return call_gigachat(prompt, fb, max_tokens, temperature, tried)
+            raise Exception(f"🔍 Модель '{model}' не найдена, запасные тоже недоступны")
         else:
             raise Exception(f"GigaChat API error {response.status_code}: {response.text}")
     except requests.exceptions.Timeout:
