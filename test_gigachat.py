@@ -132,17 +132,20 @@ def main():
     
     # Тестируем модели в приоритетном порядке
     test_prompt = "Ответь одним словом: какой сегодня день?"
-    models_to_test = ["GigaChat", "GigaChat-Pro", "GigaChat-Max", "GigaChat-Lite"]
+    # Новые имена моделей на api.giga.chat + legacy-алиас, который использует repost.py
+    models_to_test = ["GigaChat", "GigaChat-2", "GigaChat-3-Lightning",
+                      "GigaChat-2-Pro", "GigaChat-3-Pro", "GigaChat-2-Max", "GigaChat-3-Ultra"]
     
     print(f"\n🔄 Тест генерации (промпт: '{test_prompt}')...\n")
     
     working_models = []
     
     for model in models_to_test:
-        if model not in available and available:
-            print(f"⏭️ {model}: не в списке доступных — пропускаю")
-            continue
-            
+        # Пробуем ВСЕ модели, даже если имя не совпало с каталогом:
+        # legacy-алиасы могут приниматься API, а каталог их не показывает.
+        if available and model not in available:
+            print(f"ℹ️ {model}: нет в каталоге, но пробую (возможен алиас)")
+
         try:
             print(f"📡 {model}... ", end="", flush=True)
             response = chat_request(token, model, test_prompt)
